@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.db-data/
+.db-data*/
+.dev-uploads/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+tsconfig.tsbuildinfo
+next-env.d.ts
+.zcode-site/
+.zcode-site.json

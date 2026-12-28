@@ -1,0 +1,168 @@
+@import "tailwindcss";
+/* Self-hosted IBM Plex (offline-safe; next/font/google needs fonts.gstatic.com) */
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-sans/700.css";
+@import "@fontsource/ibm-plex-sans-arabic/400.css";
+@import "@fontsource/ibm-plex-sans-arabic/500.css";
+@import "@fontsource/ibm-plex-sans-arabic/600.css";
+@import "@fontsource/ibm-plex-sans-arabic/700.css";
+
+:root {
+  --font-plex-ar: "IBM Plex Sans Arabic";
+  --font-plex-en: "IBM Plex Sans";
+}
+
+@theme {
+  /* ── Meshwar Brand Foundation — navy ink + warm cream ──── */
+  --color-charcoal-950: #101A2C;
+  --color-charcoal-900: #1C2B45;
+  --color-charcoal-800: #253654;
+  --color-charcoal-700: #39496B;
+  --color-charcoal-500: #5D6E8B;
+  --color-charcoal-400: #8D9CB4;
+  --color-charcoal-300: #BAC5D7;
+  --color-charcoal-200: #D9DFE9;
+  --color-charcoal-100: #EAEEF4;
+
+  --color-ivory: #f7f5f0;
+  --color-ivory-dark: #efece4;
+  --color-paper: #fffefb;
+
+  --color-sand-700: #9c825f;
+  --color-sand-600: #b99f7e;
+  --color-sand-500: #d8c3a5;
+  --color-sand-300: #e7dac6;
+  --color-sand-200: #f0e7d8;
+  --color-sand-100: #f8f3ea;
+
+  /* ── Primary action color: deep navy ─────────────────────── */
+  --color-brand-700: #16233b;
+  --color-brand-600: #1e2f4d;
+  --color-brand-500: #2a4066;
+  --color-brand-100: #e1e7f1;
+  --color-brand-50: #f0f3f8;
+
+  --color-coral-700: #cc563b;
+  --color-coral-600: #e56548;
+  --color-coral-500: #f0785b;
+  --color-coral-100: #fde9e2;
+  --color-coral-50: #fef4f0;
+
+  --color-lime-700: #8ba445;
+  --color-lime-600: #a9c25e;
+  --color-lime-500: #c8dc85;
+  --color-lime-100: #f0f6da;
+  --color-lime-50: #f7fbec;
+
+  /* ── Typography: families come from :root (fontsource) ── */
+
+  /* ── Motion ─────────────────────────────────────────────── */
+  --animate-fade-up: fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes shimmer {
+    from { background-position: -200% 0; }
+    to { background-position: 200% 0; }
+  }
+}
+
+html {
+  font-family: var(--font-plex-en), var(--font-plex-ar), ui-sans-serif, system-ui, sans-serif;
+  scroll-behavior: smooth;
+}
+html[lang="ar"] {
+  font-family: var(--font-plex-ar), var(--font-plex-en), ui-sans-serif, system-ui, sans-serif;
+}
+body {
+  @apply bg-ivory text-charcoal-900 antialiased;
+}
+
+/* Premium numerals for prices across both locales */
+.price-num {
+  font-feature-settings: "tnum";
+  letter-spacing: 0.01em;
+}
+
+@layer components {
+  .container-meshwar {
+    @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-brand-600 px-6 py-3 text-sm font-semibold
+      text-white transition-all hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2
+      focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+  }
+  .btn-dark {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-charcoal-900 px-6 py-3 text-sm font-semibold
+      text-ivory transition-all hover:bg-charcoal-800 disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+  }
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-charcoal-900 px-6 py-3 text-sm
+      font-semibold text-charcoal-900 transition-all hover:bg-charcoal-900 hover:text-ivory
+      disabled:cursor-not-allowed disabled:opacity-50 active:scale-[0.98];
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium
+      text-charcoal-700 transition-colors hover:bg-charcoal-100;
+  }
+  .input {
+    @apply h-11 w-full rounded-lg border border-charcoal-200 bg-white px-3.5 text-sm text-charcoal-900
+      placeholder:text-charcoal-400 transition-colors focus:border-brand-500 focus:outline-none
+      focus:ring-2 focus:ring-brand-100 disabled:bg-charcoal-100;
+  }
+  .input-error {
+    @apply border-coral-500 focus:border-coral-500 focus:ring-coral-100;
+  }
+  .label {
+    @apply mb-1.5 block text-sm font-medium text-charcoal-700;
+  }
+  .field-error {
+    @apply mt-1.5 text-xs font-medium text-coral-600;
+  }
+  .card {
+    @apply rounded-xl border border-charcoal-100 bg-white;
+  }
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .badge-coral { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold bg-coral-100 text-coral-700; }
+  .badge-lime { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold bg-lime-100 text-lime-700; }
+  .badge-sand { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold bg-sand-200 text-sand-700; }
+  .badge-brand { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold bg-brand-100 text-brand-700; }
+  .badge-neutral { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold bg-charcoal-100 text-charcoal-700; }
+
+  .section-title {
+    @apply text-xl font-bold tracking-tight text-charcoal-900 sm:text-2xl;
+  }
+  .table-th {
+    @apply px-4 py-3 text-start text-xs font-semibold uppercase tracking-wide text-charcoal-500;
+  }
+  .table-td {
+    @apply px-4 py-3 text-sm text-charcoal-800;
+  }
+}
+
+@utility skeleton {
+  @apply animate-shimmer rounded-lg bg-charcoal-100;
+  background-image: linear-gradient(
+    90deg, transparent 0%, rgba(255,255,255,0.65) 50%, transparent 100%);
+  background-size: 200% 100%;
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
+/* Printable invoice */
+@media print {
+  body { background: #fff; }
+  .no-print { display: none !important; }
+  .print-area { box-shadow: none !important; border: none !important; }
+}
