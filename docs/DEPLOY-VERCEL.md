@@ -18,7 +18,7 @@ git.
 
 | Variable | Value | Notes |
 |---|---|---|
-| `DATABASE_URL` | `postgresql://postgres.<ref>:<password>@aws-1-eu-west-1.pooler.supabase.com:5432/postgres` | Supabase **session pooler** (project region: eu-west-1) |
+| `DATABASE_URL` | `postgresql://postgres.<ref>:<password>@aws-1-eu-west-1.pooler.supabase.com:6543/postgres` | Supabase **transaction pooler** (project region: eu-west-1) |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` | public, safe in browser |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `sb_publishable_…` | public key |
 | `SUPABASE_SERVICE_ROLE_KEY` | `sb_secret_…` | **server-only** — uploads to Storage |

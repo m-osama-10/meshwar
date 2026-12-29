@@ -37,7 +37,7 @@ in production they live in **Supabase Storage** (see below).
    `002_functions.sql`, `003_rls.sql`, `004_storage.sql`,
    `005_reference_seed.sql` (or `DATABASE_URL=... npm run db:migrate`).
 3. Set env vars (see `.env.example`):
-   - `DATABASE_URL` — Supabase **session pooler** connection string
+   - `DATABASE_URL` — Supabase **transaction pooler** connection string
    - `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
    - `SUPABASE_SERVICE_ROLE_KEY` — server only; uploads + admin storage ops
 4. Seed the catalog into Supabase: `DATABASE_URL=... npm run db:seed`

@@ -1,7 +1,7 @@
 /**
  * Meshwar — Database driver.
  *
- * Production: DATABASE_URL (Supabase PostgreSQL session pooler)
+ * Production: DATABASE_URL (Supabase PostgreSQL transaction pooler)
  *   → postgres.js driver, full SQL incl. transactions & row locks.
  * Dev/preview: no DATABASE_URL
  *   → PGlite (embedded Postgres) persisted under ./.db-data.
@@ -95,10 +95,14 @@ async function createClient(): Promise<DbClient> {
   }
 
   const postgres = (await import("postgres")).default;
+  // Serverless: many short-lived instances share ONE Supavisor pool.
+  // Keep every instance's footprint tiny or the pool cap (free tier: 15)
+  // is exhausted and new connections die with EMAXCONNSESSION (XX000).
   const sql = postgres(process.env.DATABASE_URL as string, {
-    max: 10,
-    idle_timeout: 20,
-    prepare: false, // Supabase pooler (PgBouncer) compatibility
+    max: 5,
+    idle_timeout: 10,
+    connect_timeout: 10,
+    prepare: false, // required by Supavisor/PgBouncer (transaction mode)
   });
   return {
     async query<T = Record<string, unknown>>(q: string, params: unknown[] = []) {
