@@ -31,6 +31,15 @@ function getDriver(): Driver {
 export const isLocalDb = () => getDriver() === "pglite";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
+
+/** Watchdog marker: a query outran its timer — the socket is presumed dead
+ *  (Vercel Fluid Compute freezes instances between requests, so idle TCP
+ *  sockets to the Supavisor pooler go stale WITHOUT any error, and the next
+ *  query is sent into the void until the 300s function timeout). */
+const STALE_SOCKET = "DB_STALE_SOCKET";
+
+const isReadStatement = (sql: string) => /^\s*(select|with|explain|show|table)\b/i.test(sql);
+
 let creating: Promise<DbClient> | null = null;
 
 /** PGlite aborts if the data dir is briefly locked (e.g. hot-reload race);
@@ -104,27 +113,60 @@ async function createClient(): Promise<DbClient> {
     connect_timeout: 10,
     prepare: false, // required by Supavisor/PgBouncer (transaction mode)
   });
+
+  const QUERY_TIMEOUT_MS = Number(process.env.DB_QUERY_TIMEOUT_MS || 8_000);
+  const EXEC_TIMEOUT_MS = Number(process.env.DB_EXEC_TIMEOUT_MS || 120_000);
+  const BEGIN_TIMEOUT_MS = 15_000;
+
+  /** Destroy the whole client: the FIN frees the pinned pooler backends,
+   *  and the singleton below is rebuilt on the next ensureDb() call. */
+  function resetSqlClient() {
+    g.__tallaDb = undefined;
+    g.__tallaReady = undefined;
+    try {
+      void sql.end({ timeout: 0 });
+    } catch {
+      /* socket already dead */
+    }
+  }
+
+  /** Race a query against a watchdog. On timeout the client is destroyed
+   *  (never reused) and the caller gets STALE_SOCKET so q() can retry. */
+  function guard<T>(p: Promise<T>, ms: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const watchdog = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(STALE_SOCKET));
+        resetSqlClient();
+      }, ms);
+    });
+    return Promise.race([p, watchdog]).finally(() => clearTimeout(timer)) as Promise<T>;
+  }
+
   return {
     async query<T = Record<string, unknown>>(q: string, params: unknown[] = []) {
-      return (await sql.unsafe(q, params as any[])) as T[];
+      return guard(sql.unsafe(q, params as any[]) as Promise<T[]>, QUERY_TIMEOUT_MS) as Promise<T[]>;
     },
     async exec(q: string) {
-      return (await sql.unsafe(q)) as unknown[];
+      return guard(sql.unsafe(q) as Promise<unknown[]>, EXEC_TIMEOUT_MS) as Promise<unknown[]>;
     },
     async transaction<T>(fn: (tx: DbClient) => Promise<T>) {
-      return sql.begin(async (tx) =>
-        fn({
-          async query<U = Record<string, unknown>>(q: string, params: unknown[] = []) {
-            return (await tx.unsafe(q, params as any[])) as U[];
-          },
-          async exec(q: string) {
-            return (await tx.unsafe(q)) as unknown[];
-          },
-          transaction<U>(innerFn: (t2: DbClient) => Promise<U>) {
-            return fn(innerFn as unknown as DbClient);
-          },
-        } as DbClient),
-      ) as unknown as Promise<T>;
+      return guard(
+        sql.begin(async (tx) =>
+          fn({
+            async query<U = Record<string, unknown>>(q: string, params: unknown[] = []) {
+              return guard(tx.unsafe(q, params as any[]) as Promise<U[]>, QUERY_TIMEOUT_MS) as Promise<U[]>;
+            },
+            async exec(q: string) {
+              return guard(tx.unsafe(q) as Promise<unknown[]>, EXEC_TIMEOUT_MS) as Promise<unknown[]>;
+            },
+            transaction<U>(innerFn: (t2: DbClient) => Promise<U>) {
+              return fn(innerFn as unknown as DbClient);
+            },
+          } as DbClient),
+        ) as unknown as Promise<T>,
+        BEGIN_TIMEOUT_MS,
+      );
     },
   };
 }
@@ -164,7 +206,18 @@ export function ensureDb(): Promise<DbClient> {
 
 export async function q<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
   const db = await ensureDb();
-  return db.query<T>(sql, params);
+  try {
+    return await db.query<T>(sql, params);
+  } catch (e) {
+    // Watchdog fired → pool destroyed and rebuilt. Transparently retry READS
+    // once on the fresh client. Writes are never retried automatically (the
+    // first execution may have reached the database).
+    if (e instanceof Error && e.message === STALE_SOCKET && isReadStatement(sql)) {
+      const fresh = await ensureDb();
+      return fresh.query<T>(sql, params);
+    }
+    throw e;
+  }
 }
 
 export async function one<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T | null> {
