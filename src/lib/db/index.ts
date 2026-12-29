@@ -2,7 +2,11 @@
  * Meshwar — Database driver.
  *
  * Production: DATABASE_URL (Supabase PostgreSQL transaction pooler)
- *   → postgres.js driver, full SQL incl. transactions & row locks.
+ *   → node-postgres (pg) + @vercel/functions attachDatabasePool: Vercel
+ *   Fluid Compute freezes instances between requests, which kills idle TCP
+ *   sockets silently — attachDatabasePool closes idle clients BEFORE the
+ *   instance suspends so no stale socket is ever reused; a query watchdog
+ *   stays as a second line of defence.
  * Dev/preview: no DATABASE_URL
  *   → PGlite (embedded Postgres) persisted under ./.db-data.
  *
@@ -103,70 +107,122 @@ async function createClient(): Promise<DbClient> {
     };
   }
 
-  const postgres = (await import("postgres")).default;
+  const { Pool } = await import("pg");
   // Serverless: many short-lived instances share ONE Supavisor pool.
   // Keep every instance's footprint tiny or the pool cap (free tier: 15)
   // is exhausted and new connections die with EMAXCONNSESSION (XX000).
-  const sql = postgres(process.env.DATABASE_URL as string, {
-    max: 5,
-    idle_timeout: 10,
-    connect_timeout: 10,
-    prepare: false, // required by Supavisor/PgBouncer (transaction mode)
-  });
-
   const QUERY_TIMEOUT_MS = Number(process.env.DB_QUERY_TIMEOUT_MS || 8_000);
   const EXEC_TIMEOUT_MS = Number(process.env.DB_EXEC_TIMEOUT_MS || 120_000);
-  const BEGIN_TIMEOUT_MS = 15_000;
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL as string,
+    max: 5,
+    idleTimeoutMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: QUERY_TIMEOUT_MS, // server-side backstop for hung queries
+    keepAlive: true,
+  });
+  // Official Vercel fix for Fluid Compute suspension: idle clients are
+  // closed before the instance freezes, so sockets never go stale.
+  try {
+    const { attachDatabasePool } = await import("@vercel/functions");
+    attachDatabasePool(pool);
+  } catch {
+    /* non-Vercel runtime — plain pool */
+  }
+  // Background client errors (destroyed sockets etc.) must not crash the
+  // Node process — log and move on; the watchdog rebuilds on demand.
+  pool.on("error", (e) => console.error("[db] idle pg client error:", e?.message));
 
-  /** Destroy the whole client: the FIN frees the pinned pooler backends,
-   *  and the singleton below is rebuilt on the next ensureDb() call. */
-  function resetSqlClient() {
+  /** Destroy the pool: FIN frees the pinned pooler backends, and the
+   *  singleton below is rebuilt on the next ensureDb() call. */
+  function resetPgPool() {
     g.__tallaDb = undefined;
     g.__tallaReady = undefined;
     try {
-      void sql.end({ timeout: 0 });
+      void pool.end();
     } catch {
-      /* socket already dead */
+      /* pool already dead */
     }
   }
 
-  /** Race a query against a watchdog. On timeout the client is destroyed
+  /** Race a query against a watchdog. On timeout the pool is destroyed
    *  (never reused) and the caller gets STALE_SOCKET so q() can retry. */
   function guard<T>(p: Promise<T>, ms: number): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const watchdog = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
         reject(new Error(STALE_SOCKET));
-        resetSqlClient();
+        resetPgPool();
       }, ms);
     });
     return Promise.race([p, watchdog]).finally(() => clearTimeout(timer)) as Promise<T>;
   }
 
+  const cleanParams = (params: unknown[]) => params.map((p) => (p === undefined ? null : p));
+
   return {
     async query<T = Record<string, unknown>>(q: string, params: unknown[] = []) {
-      return guard(sql.unsafe(q, params as any[]) as Promise<T[]>, QUERY_TIMEOUT_MS) as Promise<T[]>;
+      const res = await guard(
+        pool.query(q, cleanParams(params) as any[]),
+        QUERY_TIMEOUT_MS,
+      );
+      return res.rows as T[];
     },
     async exec(q: string) {
-      return guard(sql.unsafe(q) as Promise<unknown[]>, EXEC_TIMEOUT_MS) as Promise<unknown[]>;
+      // Multi-statement script (no parameters) → simple protocol →
+      // pg returns one result per statement.
+      const res = await guard(pool.query(q), EXEC_TIMEOUT_MS);
+      return (Array.isArray(res) ? res : [res]) as unknown[];
     },
     async transaction<T>(fn: (tx: DbClient) => Promise<T>) {
-      return guard(
-        sql.begin(async (tx) =>
-          fn({
-            async query<U = Record<string, unknown>>(q: string, params: unknown[] = []) {
-              return guard(tx.unsafe(q, params as any[]) as Promise<U[]>, QUERY_TIMEOUT_MS) as Promise<U[]>;
-            },
-            async exec(q: string) {
-              return guard(tx.unsafe(q) as Promise<unknown[]>, EXEC_TIMEOUT_MS) as Promise<unknown[]>;
-            },
-            transaction<U>(innerFn: (t2: DbClient) => Promise<U>) {
-              return fn(innerFn as unknown as DbClient);
-            },
-          } as DbClient),
-        ) as unknown as Promise<T>,
-        BEGIN_TIMEOUT_MS,
-      );
+      const client = await pool.connect();
+      let destroyed = false;
+      const guardQ = async <U>(sqlText: string, params: unknown[] = []): Promise<U[]> => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const watchdog = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              destroyed = true;
+              client.release(new Error(STALE_SOCKET)); // destroy, never reuse
+              reject(new Error(STALE_SOCKET));
+            }, QUERY_TIMEOUT_MS);
+          });
+          const res = await Promise.race([
+            client.query(sqlText, cleanParams(params) as any[]),
+            watchdog,
+          ]).finally(() => clearTimeout(timer));
+          return res.rows as U[];
+        } catch (e) {
+          clearTimeout(timer);
+          throw e;
+        }
+      };
+      try {
+        await guardQ("BEGIN");
+        const result = await fn({
+          query: guardQ,
+          async exec(sqlText: string) {
+            const res = await guardQ(sqlText);
+            return (Array.isArray(res) ? res : [res]) as unknown[];
+          },
+          transaction<U>(innerFn: (t2: DbClient) => Promise<U>) {
+            return fn(innerFn as unknown as DbClient);
+          },
+        } as DbClient);
+        await guardQ("COMMIT");
+        return result;
+      } catch (e) {
+        if (!destroyed) {
+          try {
+            await client.query("ROLLBACK");
+          } catch {
+            /* connection already dead */
+          }
+        }
+        throw e;
+      } finally {
+        if (!destroyed) client.release();
+      }
     },
   };
 }

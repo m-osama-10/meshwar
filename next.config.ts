@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // PGlite ships a .wasm binary resolved via import.meta.url — it must be
   // loaded natively from node_modules, never bundled by webpack.
-  serverExternalPackages: ["@electric-sql/pglite"],
+  // pg has dynamic optional requires (pg-native) — keep it external too.
+  serverExternalPackages: ["@electric-sql/pglite", "pg"],
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "**" },
