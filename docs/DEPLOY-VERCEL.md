@@ -73,3 +73,16 @@ Set `SITE_URL`/`NEXT_PUBLIC_SITE_URL` to the final domain and redeploy.
   `DATABASE_URL="…" npm run db:migrate`
 - Re-seed the catalog anytime (idempotent): `DATABASE_URL="…" npm run db:seed`
   (add `SEED_DEMO_ORDERS=true` only for demo data).
+
+## 8. Database driver notes (Vercel Fluid Compute)
+
+- Production uses **node-postgres (pg)** over the Supabase **transaction
+  pooler** (`:6543`) with `@vercel/functions` **attachDatabasePool**.
+- Why: Fluid Compute freezes instances between requests and idle TCP
+  sockets to the pooler die **silently** — the next query then hangs until
+  the 300s function timeout. postgres.js is **not** supported by
+  attachDatabasePool and exhibited exactly those hangs; pg closes idle
+  clients before suspension, so stale sockets never happen.
+- Second line of defence: every query races an 8s watchdog
+  (`DB_QUERY_TIMEOUT_MS`); on timeout the pool is destroyed and rebuilt,
+  and read statements are retried once on the fresh client.
